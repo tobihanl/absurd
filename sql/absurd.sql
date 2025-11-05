@@ -241,7 +241,10 @@ declare
   v_retry_strategy jsonb;
   v_max_attempts integer;
   v_cancellation jsonb;
+  v_delay_seconds integer;
   v_now timestamptz := absurd.current_time();
+  v_available_at timestamptz;
+  v_initial_state text := 'pending';
   v_params jsonb := coalesce(p_params, 'null'::jsonb);
 begin
   if p_task_name is null or length(trim(p_task_name)) = 0 then
@@ -258,21 +261,36 @@ begin
       end if;
     end if;
     v_cancellation := p_options->'cancellation';
+    if p_options ? 'delay' then
+      v_delay_seconds := (p_options->>'delay')::int;
+      if v_delay_seconds is not null and v_delay_seconds < 0 then
+        raise exception 'delay must be >= 0';
+      end if;
+    end if;
+  end if;
+
+  -- Calculate available_at based on delay
+  if v_delay_seconds is not null and v_delay_seconds > 0 then
+    v_available_at := v_now + (v_delay_seconds * interval '1 second');
+    v_initial_state := 'sleeping';
+  else
+    v_available_at := v_now;
+    v_initial_state := 'pending';
   end if;
 
   execute format(
     'insert into absurd.%I (task_id, task_name, params, headers, retry_strategy, max_attempts, cancellation, enqueue_at, first_started_at, state, attempts, last_attempt_run, completed_payload, cancelled_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, null, ''pending'', $9, $10, null, null)',
+     values ($1, $2, $3, $4, $5, $6, $7, $8, null, $9, $10, $11, null, null)',
     't_' || p_queue_name
   )
-  using v_task_id, p_task_name, v_params, v_headers, v_retry_strategy, v_max_attempts, v_cancellation, v_now, v_attempt, v_run_id;
+  using v_task_id, p_task_name, v_params, v_headers, v_retry_strategy, v_max_attempts, v_cancellation, v_now, v_initial_state, v_attempt, v_run_id;
 
   execute format(
     'insert into absurd.%I (run_id, task_id, attempt, state, available_at, wake_event, event_payload, result, failure_reason)
-     values ($1, $2, $3, ''pending'', $4, null, null, null, null)',
+     values ($1, $2, $3, $4, $5, null, null, null, null)',
     'r_' || p_queue_name
   )
-  using v_run_id, v_task_id, v_attempt, v_now;
+  using v_run_id, v_task_id, v_attempt, v_initial_state, v_available_at;
 
   return query select v_task_id, v_run_id, v_attempt;
 end;
