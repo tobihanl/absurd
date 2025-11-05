@@ -31,6 +31,7 @@ export interface SpawnOptions {
   headers?: JsonObject;
   queue?: string;
   cancellation?: CancellationPolicy;
+  delay?: number;
 }
 
 export interface ClaimedTask {
@@ -739,6 +740,9 @@ function normalizeSpawnOptions(options: SpawnOptions): JsonObject {
   const cancellation = normalizeCancellation(options.cancellation);
   if (cancellation) {
     normalized.cancellation = cancellation;
+  }
+  if (options.delay !== undefined) {
+    normalized.delay = options.delay;
   }
   return normalized;
 }
